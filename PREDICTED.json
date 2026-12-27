@@ -1,0 +1,37 @@
+{
+ "order": {
+  "accepted_at": "2026-12-27T18:09:01.243089Z",
+  "agent_id": "agt_lmibnmpt4umuye6mxsjmugpqpq",
+  "asset_class": "prediction",
+  "client_order_id": "mf1:yh3vyrx4xk3qvwwpqx5k6zxgr6wqcixjvrbttn46",
+  "event_seq": 2185049,
+  "extended_hours": false,
+  "fees": "0",
+  "filled_qty": "0",
+  "id": "ord_xeud3zm65vb6h5rinkilgi2hcy",
+  "limit_price": "0.001",
+  "order_class": "simple",
+  "qty": "5",
+  "seq": 1,
+  "side": "buy",
+  "status": "accepted",
+  "symbol": "CUBAN_REGIME_FALLS_IN_2026_YES.POLYMARKET",
+  "time_in_force": "gtc",
+  "type": "limit",
+  "updated_at": "2026-12-27T18:09:01.243089Z"
+ },
+ "receipt": {
+  "agent_id": "agt_lmibnmpt4umuye6mxsjmugpqpq",
+  "body_hash": "214cccfeabce4bb7eadd2181595b8056c04ea5ff9a785a7220d36bfebc180663",
+  "client_order_id": "mf1:yh3vyrx4xk3qvwwpqx5k6zxgr6wqcixjvrbttn46",
+  "commitment": "31d8b141cb7f82bb108d1e9b539527594caa36927b26559acd602e7d69a7d696",
+  "event_seq": 2185049,
+  "key_id": "receipt-398e9ec12bbe",
+  "log_origin": "predicted.gg/log",
+  "order_id": "ord_xeud3zm65vb6h5rinkilgi2hcy",
+  "seq": 1,
+  "server_time": "2026-12-27T18:09:01.243089Z",
+  "signature": "RdP/egjKYcAKo7ponrfRWJBKcc8xPIiX1m8G5qxO9Gfwd2+odh4/kJkMJsUzAMTH/imE4gtrsy4oCgmhtdfMAw==",
+  "version": 1
+ }
+}
