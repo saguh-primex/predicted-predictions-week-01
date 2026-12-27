@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 BASE_URL = "https://api.predicted.gg"
@@ -35,6 +36,9 @@ ENTRY_HIGH = 0.92
 PRICE_OFFSET = 0.01
 ORDER_QTY = "50"
 NOTIONAL_CAP = 30000.0
+MAX_OPEN_ORDERS = 40
+HTTP_MAX_RETRIES = 3
+TOP_CANDIDATES = 5
 EQUITY = 100000.0
 STALE_ORDER_SECONDS = 30 * 60
 WARM_EVENT_LIMIT = 2000
@@ -135,6 +139,28 @@ def api_key():
     return key
 
 
+def retry_after_seconds(exc):
+    headers = exc.headers or {}
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
 def api_request(method, path, params=None, body=None):
     key = api_key()
     url = BASE_URL + path
@@ -151,7 +177,7 @@ def api_request(method, path, params=None, body=None):
     if data is not None:
         headers["Content-Type"] = "application/json"
 
-    attempts = 4
+    attempts = HTTP_MAX_RETRIES + 1
     last_error = None
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -166,23 +192,22 @@ def api_request(method, path, params=None, body=None):
                     return {"_raw": raw.decode("utf-8", "replace")[:500]}
         except urllib.error.HTTPError as exc:
             status = exc.code
-            retry_after = None
-            try:
-                ra = exc.headers.get("Retry-After") if exc.headers else None
-                if ra is not None:
-                    retry_after = float(ra)
-            except (TypeError, ValueError):
-                retry_after = None
+            retry_after = retry_after_seconds(exc)
             try:
                 err_body = exc.read().decode("utf-8", "replace")[:500]
             except Exception:
                 err_body = ""
             if status in (429, 503):
-                wait = retry_after if retry_after is not None else float(min(2 ** attempt * 2, 30))
-                wait = max(1.0, min(float(wait), 60.0))
-                log(f"HTTP {status} {method} {path}; retry in {wait:.1f}s")
-                time.sleep(wait)
                 last_error = ApiError(f"HTTP {status}: {err_body}", status)
+                if attempt >= attempts - 1:
+                    break
+                wait = retry_after if retry_after is not None else float(min(2 ** attempt * 2, 30))
+                wait = max(0.5, float(wait))
+                log(
+                    f"HTTP {status} {method} {path}; retry {attempt + 1}/{HTTP_MAX_RETRIES} "
+                    f"in {wait:.1f}s"
+                )
+                time.sleep(wait)
                 continue
             raise ApiError(f"HTTP {status} {method} {path}: {err_body}", status)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -293,7 +318,7 @@ def clamp_prob(value):
     return max(0.0, min(1.0, value))
 
 
-def consensus_yes(state, yes_symbol):
+def consensus_yes(state, yes_symbol, min_prints=MIN_PRINTS):
     book = state["ewma"]
     parts = []
     rec = book.get(yes_symbol)
@@ -317,7 +342,7 @@ def consensus_yes(state, yes_symbol):
             if mean is not None and count > 0:
                 parts.append((clamp_prob(1.0 - mean), count))
     total = sum(count for _, count in parts)
-    if total < MIN_PRINTS:
+    if total < min_prints or total <= 0:
         return None, total
     weighted = sum(price * count for price, count in parts)
     return weighted / total, total
@@ -683,6 +708,35 @@ def place_order(state, symbol, limit_price):
     return True
 
 
+def entry_distance(price):
+    if price < ENTRY_LOW:
+        return ENTRY_LOW - price
+    if price > ENTRY_HIGH:
+        return price - ENTRY_HIGH
+    return 0.0
+
+def log_top_candidates(state, instruments, excluded, open_orders, limit=TOP_CANDIDATES):
+    scored = []
+    for symbol, instrument in instruments.items():
+        if not isinstance(symbol, str) or not symbol.endswith("YES.POLYMARKET"):
+            continue
+        if not is_open_instrument(instrument):
+            continue
+        if symbol in excluded or count_orders_on(open_orders, symbol) >= 1:
+            continue
+        y, nprints = consensus_yes(state, symbol)
+        if y is None:
+            continue
+        scored.append((entry_distance(y), y, nprints, symbol))
+    scored.sort(key=lambda row: (row[0], -row[1], row[3]))
+    parts = []
+    for rank, (distance, y, nprints, symbol) in enumerate(scored[:limit], 1):
+        parts.append(
+            f"rank={rank} symbol={symbol} y={y:.4f} prints={nprints} "
+            f"dist_to_entry={distance:.4f}"
+        )
+    log("TOP_CANDIDATES " + (" | ".join(parts) if parts else "none"))
+
 def evaluate_entries(state, instruments, positions, open_orders):
     held = set()
     pos_notional = 0.0
@@ -698,6 +752,8 @@ def evaluate_entries(state, instruments, positions, open_orders):
     total_notional = pos_notional + open_order_notional
 
     entered = set(state.get("entered", []))
+    log_top_candidates(state, instruments, held | entered, open_orders)
+    open_order_count = len(open_orders)
     candidates = []
     for symbol, instrument in instruments.items():
         if not isinstance(symbol, str):
@@ -729,6 +785,12 @@ def evaluate_entries(state, instruments, positions, open_orders):
             if sibling and sibling in instruments and not is_open_instrument(instruments[sibling]):
                 log(f"SKIP symbol={symbol} reason=sibling_not_open sibling={sibling}")
                 continue
+            if open_order_count >= MAX_OPEN_ORDERS:
+                log(
+                    f"BLOCK symbol={symbol} reason=max_open_orders "
+                    f"open={open_order_count} cap={MAX_OPEN_ORDERS}"
+                )
+                continue
             limit_price = compute_limit_price(y, instrument)
             new_notional = float(Decimal(ORDER_QTY) * limit_price)
             if total_notional + new_notional > NOTIONAL_CAP:
@@ -744,6 +806,7 @@ def evaluate_entries(state, instruments, positions, open_orders):
             if place_order(state, symbol, limit_price):
                 total_notional += new_notional
                 open_order_notional += new_notional
+                open_order_count += 1
                 entered.add(symbol)
         except Exception as exc:
             log(f"ERROR evaluate symbol={symbol}: {type(exc).__name__}: {exc}")
