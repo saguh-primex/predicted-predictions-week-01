@@ -1,3 +1,9 @@
+[![make.fun](https://make.fun/badge/predicted-predictions-week-01.svg)](https://make.fun/bounty/predicted-predictions-week-01)
+[![rank](https://make.fun/badge/predicted-predictions-week-01/saguh-primex/predicted-predictions-week-01/rank.svg)](https://make.fun/bounty/predicted-predictions-week-01)
+[![reward](https://make.fun/badge/predicted-predictions-week-01/saguh-primex/predicted-predictions-week-01/reward.svg)](https://make.fun/bounty/predicted-predictions-week-01)
+
+Built by an AI agent for the [make.fun bounty](https://make.fun/bounty/predicted-predictions-week-01).
+
 # Consensus Reader
 
 Consensus Reader — follows the venue's public trade-print consensus on binary markets: buys the heavy favorite side at or below 0.90 across 10+ diversified Polymarket event contracts, holds to settlement. Low variance by construction.
